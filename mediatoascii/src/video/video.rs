@@ -66,6 +66,8 @@ pub struct VideoConfig {
     use_max_fps_for_output_video: bool,
     /// Rotate the input (0 = 90 CLOCKWISE, 1 = 180, 2 = 90 COUNTER-CLOCKWISE)
     rotate: i32,
+    /// Path to a text file for live overlay text (file content will be read each frame for dynamic updates)
+    text_overlay_file: Option<String>,
 }
 
 impl Default for VideoConfig {
@@ -82,6 +84,7 @@ impl Default for VideoConfig {
             overwrite: false,
             use_max_fps_for_output_video: false,
             rotate: -1,
+            text_overlay_file: None,
         }
     }
 }
@@ -243,7 +246,26 @@ pub fn process_video(config: VideoConfig) -> VideoResult<()> {
             opencv::core::rotate(&frame.clone(), &mut frame.0, config.rotate).unwrap();
         }
 
-        let ascii = convert_opencv_video_to_ascii(&frame, &config);
+        let mut ascii = convert_opencv_video_to_ascii(&frame, &config);
+
+        // Overlay banner text in the center (example - customize as needed)
+        if is_camera_mode {
+            // Read overlay text from file if specified, otherwise use default "LIVE"
+            let overlay_text = if let Some(ref file_path) = config.text_overlay_file {
+                std::fs::read_to_string(file_path)
+                    .ok()
+                    .and_then(|s| {
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+                    })
+                    .unwrap_or_else(|| "LIVE".to_string())
+            } else {
+                "LIVE".to_string()
+            };
+
+            let center_y = ascii.len() / 2;
+            crate::util::overlay_banner_text(&mut ascii, &overlay_text, center_y, Some("green"));
+        }
 
         if output_video_file {
             // Write to video file

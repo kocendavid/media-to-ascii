@@ -73,6 +73,9 @@ struct Cli {
     /// Rotate the input (0 = 90 CLOCKWISE, 1 = 180, 2 = 90 COUNTER-CLOCKWISE)
     #[clap(short, long, value_parser = clap::value_parser!(i32).range(0..3))]
     rotate: Option<i32>,
+    /// Path to a text file for live overlay text (file content will be read each frame for dynamic updates)
+    #[clap(long, value_parser)]
+    text_overlay_file: Option<String>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -143,6 +146,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if let Some(rotate) = cli.rotate {
             config_builder.rotate(rotate);
+        }
+
+        if let Some(text_file) = cli.text_overlay_file {
+            config_builder.text_overlay_file(Some(text_file));
         }
 
         let config = config_builder.build().unwrap();
