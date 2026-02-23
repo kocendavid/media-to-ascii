@@ -1,3 +1,11 @@
+export type Effect =
+    | "None"
+    | "Rainbow"
+    | "PulsingRainbow"
+    | "Matrix"
+    | "HeatMap"
+    | "Synthwave";
+
 export interface VideoConfig {
     video_path: string;
     scale_down: number;
@@ -9,6 +17,7 @@ export interface VideoConfig {
     overwrite: boolean;
     use_max_fps_for_output_video: boolean;
     rotate: number;
+    effect: Effect;
 }
 
 export function defaultVideoConfig(): VideoConfig {
@@ -23,5 +32,6 @@ export function defaultVideoConfig(): VideoConfig {
         overwrite: false,
         use_max_fps_for_output_video: false,
         rotate: 0,
+        effect: "None",
     };
 }

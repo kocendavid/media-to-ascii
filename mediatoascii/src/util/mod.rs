@@ -7,6 +7,7 @@ use opencv::core::{Mat, Size, Size_};
 pub mod constants;
 pub mod file_util;
 pub mod banner_chars;
+pub mod effects;
 
 /// Wrapper around Mat that let's us bypass non-Sync since Mat uses *mut c_void ptr.  Tricks
 /// compiler into letting us use this across threads even though it's unsafe.  Allows for
@@ -60,6 +61,65 @@ pub fn ascii_to_str(ascii: &[Vec<&str>]) -> String {
 
 pub fn print_ascii(ascii: &[Vec<&str>]) {
     print!("{}", ascii_to_str(ascii));
+}
+
+/// Convert ASCII to string with ANSI color codes based on effect
+/// Optimized to only emit color codes when color changes
+pub fn ascii_to_colored_str(
+    ascii: &[Vec<&str>],
+    effect: effects::Effect,
+    frame_number: u64,
+    invert: bool,
+    greyscale_ramp: &[&str],
+) -> String {
+    use effects::{rgb_to_ansi, ANSI_RESET};
+
+    if effect == effects::Effect::None {
+        return ascii_to_str(ascii);
+    }
+
+    let mut buffer = String::default();
+    let frame_height = ascii.len() as f32;
+    let frame_width = if !ascii.is_empty() { ascii[0].len() as f32 } else { 1.0 };
+
+    let mut last_color: Option<(u8, u8, u8)> = None;
+
+    for (row, row_data) in ascii.iter().enumerate() {
+        let y_pos = row as f32 / frame_height;
+
+        for (col, char_str) in row_data.iter().enumerate() {
+            if *char_str == " " {
+                buffer.push(' ');
+                continue;
+            }
+
+            let x_pos = col as f32 / frame_width;
+
+            // Calculate greyscale value from character position in ramp
+            let char_index = greyscale_ramp.iter().position(|&c| c == *char_str).unwrap_or(0);
+            let greyscale = char_index as f32 / (greyscale_ramp.len() - 1) as f32;
+
+            // Apply effect to get color
+            let color = effect.apply_color(greyscale, x_pos, y_pos, frame_number, invert);
+            let color_tuple = (color[0], color[1], color[2]);
+
+            // Only emit color code if color changed
+            if last_color != Some(color_tuple) {
+                buffer.push_str(&rgb_to_ansi(color[0], color[1], color[2]));
+                last_color = Some(color_tuple);
+            }
+
+            buffer.push_str(char_str);
+        }
+        buffer.push('\n');
+        // Reset at end of line to prevent color bleeding
+        if last_color.is_some() {
+            buffer.push_str(ANSI_RESET);
+            last_color = None;
+        }
+    }
+
+    buffer
 }
 
 pub fn get_size_from_ascii(ascii: &[Vec<&str>], height_sample_scale: f32, font_size: f32) -> Size_<i32> {

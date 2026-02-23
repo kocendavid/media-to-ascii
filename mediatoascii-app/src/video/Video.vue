@@ -50,6 +50,17 @@ listen<number>('video-progress', (event) => {
         <input type="checkbox" v-model="config.overwrite" id="overwrite"/>
       </div>
       <div>
+        <label for="effect">Effect</label>
+        <select id="effect" v-model="config.effect">
+          <option value="None">None (Grayscale)</option>
+          <option value="Rainbow">Rainbow</option>
+          <option value="PulsingRainbow">Pulsing Rainbow</option>
+          <option value="Matrix">Matrix (Green)</option>
+          <option value="HeatMap">Heat Map</option>
+          <option value="Synthwave">Synthwave</option>
+        </select>
+      </div>
+      <div>
         <label for="video-width">Width</label>
         <input id="video-output" v-model="config.output_video_path" placeholder="output path..."/>
       </div>

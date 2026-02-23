@@ -3,13 +3,12 @@ use std::io::Write;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
-use crate::image::generate_ascii_image;
 use crate::util::constants::{
-    DARK_BGR_SCALAR, GREYSCALE_RAMP, MAGIC_HEIGHT_TO_WIDTH_RATIO, REVERSE_GREYSCALE_RAMP, RGB_TO_GREYSCALE,
-    WHITE_BGR_SCALAR,
+    GREYSCALE_RAMP, MAGIC_HEIGHT_TO_WIDTH_RATIO, REVERSE_GREYSCALE_RAMP, RGB_TO_GREYSCALE,
 };
 use crate::util::file_util::{check_file_exists, check_valid_file};
-use crate::util::{UnsafeMat, ascii_to_str, get_size_from_ascii};
+use crate::util::{UnsafeMat, ascii_to_colored_str, get_size_from_ascii};
+use crate::util::effects::Effect;
 use crate::video::errors::Error;
 use derive_builder::Builder;
 use indicatif::ProgressBar;
@@ -68,6 +67,8 @@ pub struct VideoConfig {
     rotate: i32,
     /// Path to a text file for live overlay text (file content will be read each frame for dynamic updates)
     text_overlay_file: Option<String>,
+    /// Visual effect to apply (Rainbow, PulsingRainbow, Matrix, etc.)
+    effect: Effect,
 }
 
 impl Default for VideoConfig {
@@ -85,6 +86,7 @@ impl Default for VideoConfig {
             use_max_fps_for_output_video: false,
             rotate: -1,
             text_overlay_file: None,
+            effect: Effect::None,
         }
     }
 }
@@ -129,16 +131,24 @@ pub fn convert_opencv_video_to_ascii(frame: &UnsafeMat, config: &VideoConfig) ->
 }
 
 #[inline]
-pub fn write_to_ascii_video(config: &VideoConfig, ascii: &[Vec<&str>], video_writer: &mut VideoWriter, size: &Size) {
-    let frame = generate_ascii_image(ascii, size, config.invert, config.font_size);
+pub fn write_to_ascii_video(config: &VideoConfig, ascii: &[Vec<&str>], video_writer: &mut VideoWriter, size: &Size, frame_number: u64) {
+    use crate::image::generate_ascii_image_with_effect;
+
+    let frame = generate_ascii_image_with_effect(ascii, size, config.invert, config.font_size, config.effect, frame_number);
     //println!("image frame width: {}, height: {}", frame.width(), frame.height());
 
     // Create opencv CV_8UC3 frame
     // opencv uses BGR format
-    let bgr_background_color = if config.invert { WHITE_BGR_SCALAR } else { DARK_BGR_SCALAR };
+    let bgr_background_color = config.effect.background_color(config.invert);
+    let bgr_background_scalar = opencv::core::Scalar::new(
+        bgr_background_color[2] as f64,
+        bgr_background_color[1] as f64,
+        bgr_background_color[0] as f64,
+        0.0
+    );
 
     let mut opencv_frame =
-        Mat::new_rows_cols_with_default(frame.height() as i32, frame.width() as i32, CV_8UC3, bgr_background_color)
+        Mat::new_rows_cols_with_default(frame.height() as i32, frame.width() as i32, CV_8UC3, bgr_background_scalar)
             .unwrap();
 
     // Writing per row is much faster than reading and writing each pixel
@@ -304,12 +314,14 @@ pub fn process_video(config: VideoConfig) -> VideoResult<()> {
                 continue;
             }
 
-            write_to_ascii_video(&config, &ascii, &mut video_writer, &output_frame_size);
+            write_to_ascii_video(&config, &ascii, &mut video_writer, &output_frame_size, frame_count);
         } else {
             // Write to terminal
 
             if frame_count % frame_cut == 0 {
-                let ascii_str = ascii_to_str(&ascii);
+                // Use colored ASCII for terminal output when effects are enabled
+                let greyscale_ramp = if config.invert { &REVERSE_GREYSCALE_RAMP } else { &GREYSCALE_RAMP };
+                let ascii_str = ascii_to_colored_str(&ascii, config.effect, frame_count, config.invert, greyscale_ramp);
                 write!(handle, "{}", clear_command).unwrap();
                 write!(handle, "{}", ascii_str).unwrap();
                 handle.flush().unwrap();

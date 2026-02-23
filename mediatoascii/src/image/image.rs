@@ -7,11 +7,12 @@ use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelI
 use std::cell::UnsafeCell;
 
 use crate::util::constants::{
-    BLACK_RGB, CASCADIA_FONT, DARK_RGB, GREYSCALE_RAMP, MAGIC_HEIGHT_TO_WIDTH_RATIO, REVERSE_GREYSCALE_RAMP,
+    BLACK_RGB, CASCADIA_FONT, GREYSCALE_RAMP, MAGIC_HEIGHT_TO_WIDTH_RATIO, REVERSE_GREYSCALE_RAMP,
     RGB_TO_GREYSCALE, WHITE_RGB,
 };
 use crate::util::file_util::{check_file_exists, check_valid_file, write_to_file};
 use crate::util::{get_size_from_ascii, print_ascii, UnsafeImageBuffer};
+use crate::util::effects::Effect;
 
 #[derive(Builder, Debug)]
 #[builder(default)]
@@ -24,6 +25,7 @@ pub struct ImageConfig {
     output_file_path: Option<String>,
     output_image_path: Option<String>,
     overwrite: bool,
+    effect: Effect,
 }
 
 impl Default for ImageConfig {
@@ -37,6 +39,7 @@ impl Default for ImageConfig {
             output_file_path: None,
             output_image_path: None,
             overwrite: false,
+            effect: Effect::None,
         }
     }
 }
@@ -48,8 +51,20 @@ pub fn generate_ascii_image(
     invert: bool,
     font_size: f32,
 ) -> ImageBuffer<Rgb<u8>, Vec<u8>> {
-    let background_color = if invert { WHITE_RGB } else { DARK_RGB };
-    let text_color = if invert { BLACK_RGB } else { WHITE_RGB };
+    generate_ascii_image_with_effect(ascii, size, invert, font_size, Effect::None, 0)
+}
+
+#[inline]
+pub fn generate_ascii_image_with_effect(
+    ascii: &[Vec<&str>],
+    size: &Size,
+    invert: bool,
+    font_size: f32,
+    effect: Effect,
+    frame_number: u64,
+) -> ImageBuffer<Rgb<u8>, Vec<u8>> {
+    let background_color = effect.background_color(invert);
+
     //println!("image size: {:?}", size);
     let frame = UnsafeImageBuffer(UnsafeCell::new(Some(RgbImage::from_pixel(
         size.width as u32,
@@ -57,24 +72,59 @@ pub fn generate_ascii_image(
         background_color,
     ))));
 
-    // let mut flat_ascii = vec![];
-    // ascii.iter().for_each(|row| {
-    //     flat_ascii.extend(row);
-    // });
+    let frame_height = ascii.len() as f32;
+    let frame_width = if !ascii.is_empty() { ascii[0].len() as f32 } else { 1.0 };
 
-    // SAFETY: Operates on pixels independently
-    ascii.par_iter().enumerate().for_each(|(row, row_data)| unsafe {
-        let text_row = row_data.join("");
-        draw_text_mut(
-            frame.get().as_mut().unwrap().as_mut().unwrap(),
-            text_color,
-            0,
-            (row as f32 * font_size) as i32,
-            PxScale::from(font_size),
-            &*CASCADIA_FONT,
-            text_row.as_str(),
-        );
-    });
+    if effect == Effect::None {
+        // Fast path: single color rendering
+        let text_color = if invert { BLACK_RGB } else { WHITE_RGB };
+
+        // SAFETY: Operates on pixels independently
+        ascii.par_iter().enumerate().for_each(|(row, row_data)| unsafe {
+            let text_row = row_data.join("");
+            draw_text_mut(
+                frame.get().as_mut().unwrap().as_mut().unwrap(),
+                text_color,
+                0,
+                (row as f32 * font_size) as i32,
+                PxScale::from(font_size),
+                &*CASCADIA_FONT,
+                text_row.as_str(),
+            );
+        });
+    } else {
+        // Effect path: per-character color rendering
+        // SAFETY: Operates on pixels independently
+        ascii.par_iter().enumerate().for_each(|(row, row_data)| unsafe {
+            let y_pos = row as f32 / frame_height;
+
+            for (col, char_str) in row_data.iter().enumerate() {
+                if *char_str == " " {
+                    continue; // Skip spaces
+                }
+
+                let x_pos = col as f32 / frame_width;
+
+                // Calculate greyscale value from character position in ramp
+                let greyscale_ramp = if invert { &REVERSE_GREYSCALE_RAMP } else { &GREYSCALE_RAMP };
+                let char_index = greyscale_ramp.iter().position(|&c| c == *char_str).unwrap_or(0);
+                let greyscale = char_index as f32 / (greyscale_ramp.len() - 1) as f32;
+
+                // Apply effect to get color
+                let text_color = effect.apply_color(greyscale, x_pos, y_pos, frame_number, invert);
+
+                draw_text_mut(
+                    frame.get().as_mut().unwrap().as_mut().unwrap(),
+                    text_color,
+                    (col as f32 * font_size / MAGIC_HEIGHT_TO_WIDTH_RATIO) as i32,
+                    (row as f32 * font_size) as i32,
+                    PxScale::from(font_size),
+                    &*CASCADIA_FONT,
+                    char_str,
+                );
+            }
+        });
+    }
 
     frame.0.into_inner().unwrap()
 }
@@ -86,10 +136,11 @@ pub fn write_to_image<S: AsRef<str>>(
     size: &Size,
     invert: bool,
     font_size: f32,
+    effect: Effect,
 ) {
     let output_file = output_file.as_ref();
     check_file_exists(output_file, overwrite);
-    match generate_ascii_image(ascii, size, invert, font_size).save(output_file) {
+    match generate_ascii_image_with_effect(ascii, size, invert, font_size, effect, 0).save(output_file) {
         Ok(_) => {
             println!("Successfully saved ascii image to {}", output_file);
         }
@@ -148,6 +199,7 @@ pub fn process_image(config: ImageConfig) {
             &get_size_from_ascii(&ascii, config.height_sample_scale, config.font_size),
             config.invert,
             config.font_size,
+            config.effect,
         );
     }
 

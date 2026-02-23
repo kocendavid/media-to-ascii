@@ -2,6 +2,7 @@ use clap::{ArgGroup, Parser};
 
 use mediatoascii::image::{ImageConfigBuilder, process_image};
 use mediatoascii::util::constants::MAGIC_HEIGHT_TO_WIDTH_RATIO;
+use mediatoascii::util::effects::Effect;
 use mediatoascii::video::{VideoConfigBuilder, process_video};
 
 /// Converts media (images and videos) to ascii, and displays output either as an output media file
@@ -76,6 +77,9 @@ struct Cli {
     /// Path to a text file for live overlay text (file content will be read each frame for dynamic updates)
     #[clap(long, value_parser)]
     text_overlay_file: Option<String>,
+    /// Visual effect to apply (none, rainbow, pulsing-rainbow, matrix, heatmap, synthwave)
+    #[clap(long, value_parser, default_value = "none")]
+    effect: String,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -105,6 +109,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     // Note: Rust plugin can expand procedural macros using https://github.com/intellij-rust/intellij-rust/issues/6908
 
+    // Parse effect
+    let effect = Effect::from_str(&cli.effect).unwrap_or_else(|| {
+        eprintln!("Warning: Unknown effect '{}', using 'none'", cli.effect);
+        Effect::None
+    });
+
     if let Some(image_path) = cli.image_path {
         let mut config_builder = ImageConfigBuilder::default();
         config_builder
@@ -113,7 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .font_size(cli.font_size)
             .height_sample_scale(cli.height_sample_scale)
             .invert(cli.invert)
-            .overwrite(cli.overwrite);
+            .overwrite(cli.overwrite)
+            .effect(effect);
 
         if let Some(output_path) = cli.output_file_path {
             if cli.as_text {
@@ -134,7 +145,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .font_size(cli.font_size)
             .invert(cli.invert)
             .overwrite(cli.overwrite)
-            .use_max_fps_for_output_video(cli.use_max_fps_for_output_video);
+            .use_max_fps_for_output_video(cli.use_max_fps_for_output_video)
+            .effect(effect);
 
         if let Some(max_fps) = cli.max_fps {
             config_builder.max_fps(max_fps);
